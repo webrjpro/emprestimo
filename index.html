@@ -136,7 +136,7 @@
             <button onclick="exportData()" class="w-full flex items-center justify-center gap-2 px-3 py-2 mb-3 text-xs font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 rounded transition-colors border border-slate-700">
                 <i data-lucide="download" class="w-3 h-3"></i> Backup Dados
             </button>
-            <p class="text-xs text-slate-500 text-center">Versão Cloud 3.1</p>
+            <p class="text-xs text-slate-500 text-center">Versão Cloud 3.2 (Segura)</p>
         </div>
     </aside>
 
@@ -179,6 +179,25 @@
                 Verificando conexão...
             </div>
 
+            <!-- Area: Configuração de Chaves (NOVO) -->
+            <div id="cloud-config" class="hidden space-y-4">
+                <div class="bg-yellow-50 border border-yellow-200 p-3 rounded text-xs text-yellow-800 mb-3">
+                    <i data-lucide="lock" class="inline w-3 h-3"></i> 
+                    Configuração Segura: Insira suas chaves do JSONBin para começar. Elas serão salvas no seu navegador, não no código.
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-500 mb-1">Master Key ($2a$10$...)</label>
+                    <input type="password" id="input-master-key" class="w-full border rounded p-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-500 mb-1">Access Key (Opcional)</label>
+                    <input type="password" id="input-access-key" class="w-full border rounded p-2 text-sm">
+                </div>
+                <button onclick="salvarChavesApi()" class="w-full bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 font-bold shadow-sm">
+                    Salvar Configuração
+                </button>
+            </div>
+
             <!-- Area: Não Conectado -->
             <div id="cloud-setup" class="hidden space-y-4">
                 <p class="text-sm text-gray-600">Para salvar seus dados na nuvem e acessar de qualquer lugar, você precisa criar um "Banco" ou conectar um existente.</p>
@@ -200,6 +219,8 @@
                         <button onclick="conectarBancoExistente()" class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded text-sm font-bold">Conectar</button>
                     </div>
                 </div>
+                
+                <button onclick="limparChaves()" class="text-xs text-red-400 hover:underline w-full text-center mt-4">Redefinir Chaves de API</button>
             </div>
 
             <!-- Area: Conectado -->
@@ -226,10 +247,10 @@
                         <span class="text-xs font-bold">BAIXAR (RESTAURAR)</span>
                     </button>
                 </div>
-                <p class="text-[10px] text-gray-400 text-center mt-2">
-                    Enviar: Substitui a nuvem com os dados daqui.<br>
-                    Baixar: Substitui os dados daqui com os da nuvem.
-                </p>
+                <div class="flex justify-between mt-4 border-t pt-2">
+                    <p class="text-[10px] text-gray-400">Enviar substitui a nuvem.<br>Baixar substitui o local.</p>
+                    <button onclick="limparChaves()" class="text-xs text-red-400 hover:underline">Sair / Trocar Chaves</button>
+                </div>
             </div>
         </div>
     </dialog>
@@ -475,12 +496,13 @@
     </dialog>
 
     <script>
-        // --- CONFIGURAÇÃO DA NUVEM (JSONBin) ---
-        const CLOUD = {
-            MASTER_KEY: '$2a$10$/3t9VNfFB47PzIqgAesj2uURFm31NkZukIx8xKtz/g7BHdW2ezlkS',
-            ACCESS_KEY: '$2a$10$JUvb0iAglWQwHcfpNN53yO804A13veV2HH3CBccCMo7G/VTuXhJ5u',
-            URL_BASE: 'https://api.jsonbin.io/v3/b'
+        // --- CONFIGURAÇÃO DA NUVEM (DINÂMICA) ---
+        // As chaves não estão mais aqui. Elas ficam no LocalStorage do usuário.
+        let CLOUD_KEYS = {
+            MASTER_KEY: localStorage.getItem('jb_master') || '',
+            ACCESS_KEY: localStorage.getItem('jb_access') || ''
         };
+        const URL_BASE = 'https://api.jsonbin.io/v3/b';
         const CLOUD_ID_KEY = 'crediGestor_bin_id'; // Localstorage key para o ID do Banco
 
         // --- ESTADO & DADOS ---
@@ -489,7 +511,7 @@
             clientes: [],
             emprestimos: [],
             transacoes: [],
-            lastSave: null // Novo campo para rastrear último envio
+            lastSave: null
         };
         let currentLoanId = null; 
 
@@ -530,17 +552,64 @@
             updateUI();
         }
 
-        // --- FUNÇÕES DA NUVEM ---
+        // --- FUNÇÕES DA NUVEM (SEGURANÇA) ---
+        function salvarChavesApi() {
+            const master = document.getElementById('input-master-key').value.trim();
+            const access = document.getElementById('input-access-key').value.trim();
+
+            if(!master) return alert("A Master Key é obrigatória.");
+
+            localStorage.setItem('jb_master', master);
+            localStorage.setItem('jb_access', access);
+            
+            CLOUD_KEYS.MASTER_KEY = master;
+            CLOUD_KEYS.ACCESS_KEY = access;
+
+            alert("Chaves salvas com sucesso no seu navegador!");
+            abrirModalNuvem(); // Recarrega o modal para mostrar a próxima tela
+        }
+
+        function limparChaves() {
+            if(confirm("Isso removerá as chaves de acesso deste navegador. Você terá que digitá-las novamente para sincronizar. Continuar?")) {
+                localStorage.removeItem('jb_master');
+                localStorage.removeItem('jb_access');
+                CLOUD_KEYS.MASTER_KEY = '';
+                CLOUD_KEYS.ACCESS_KEY = '';
+                localStorage.removeItem(CLOUD_ID_KEY); // Opcional: desconectar banco também
+                abrirModalNuvem();
+            }
+        }
+
         function abrirModalNuvem() {
             const binId = localStorage.getItem(CLOUD_ID_KEY);
+            const modal = document.getElementById('modal-nuvem');
+            
+            // Areas
             const statusArea = document.getElementById('cloud-status-area');
+            const configArea = document.getElementById('cloud-config');
             const setupArea = document.getElementById('cloud-setup');
             const actionsArea = document.getElementById('cloud-actions');
+            
+            // Displays
             const displayId = document.getElementById('display-bin-id');
             const displayLastSave = document.getElementById('cloud-last-save');
 
-            document.getElementById('modal-nuvem').showModal();
+            modal.showModal();
 
+            // 1. Verifica se tem chaves configuradas
+            if (!CLOUD_KEYS.MASTER_KEY) {
+                statusArea.innerHTML = `<span class="text-orange-500 font-bold">⚠ Configuração Necessária</span>`;
+                statusArea.className = "mb-4 p-3 bg-orange-50 rounded border border-orange-200 text-sm text-center";
+                
+                configArea.classList.remove('hidden');
+                setupArea.classList.add('hidden');
+                actionsArea.classList.add('hidden');
+                return;
+            } else {
+                configArea.classList.add('hidden');
+            }
+
+            // 2. Verifica se está conectado a um banco
             if (binId) {
                 // Conectado
                 statusArea.innerHTML = `<span class="text-green-600 font-bold">● Conectado à Nuvem</span>`;
@@ -554,7 +623,6 @@
                     const date = new Date(state.lastSave);
                     displayLastSave.innerText = date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
                     
-                    // Alerta visual se não for hoje
                     const hoje = new Date().toLocaleDateString();
                     if(date.toLocaleDateString() !== hoje) {
                         displayLastSave.className = "text-sm font-bold text-red-500";
@@ -568,7 +636,7 @@
                 }
 
             } else {
-                // Desconectado
+                // Desconectado (mas com chaves)
                 statusArea.innerHTML = `<span class="text-gray-500 font-bold">● Desconectado</span>`;
                 statusArea.className = "mb-4 p-3 bg-gray-50 rounded border text-sm text-center";
                 setupArea.classList.remove('hidden');
@@ -582,33 +650,34 @@
             btn.disabled = true;
             btn.innerHTML = "Criando...";
 
-            // Marca data
             state.lastSave = new Date().toISOString();
             saveData();
 
             try {
-                const response = await fetch(CLOUD.URL_BASE, {
+                const headers = {
+                    'Content-Type': 'application/json',
+                    'X-Master-Key': CLOUD_KEYS.MASTER_KEY,
+                    'X-Bin-Name': 'CrediGestor_Backup'
+                };
+                if(CLOUD_KEYS.ACCESS_KEY) headers['X-Access-Key'] = CLOUD_KEYS.ACCESS_KEY;
+
+                const response = await fetch(URL_BASE, {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Master-Key': CLOUD.MASTER_KEY,
-                        'X-Access-Key': CLOUD.ACCESS_KEY,
-                        'X-Bin-Name': 'CrediGestor_Backup'
-                    },
+                    headers: headers,
                     body: JSON.stringify(state)
                 });
 
-                if (!response.ok) throw new Error('Erro ao criar banco');
+                if (!response.ok) throw new Error('Erro ao criar banco. Verifique suas chaves.');
                 
                 const data = await response.json();
                 const newBinId = data.metadata.id;
                 
                 localStorage.setItem(CLOUD_ID_KEY, newBinId);
                 showToast("Banco na nuvem criado com sucesso!");
-                abrirModalNuvem(); // Atualiza modal
+                abrirModalNuvem(); 
             } catch (err) {
-                alert("Erro ao criar na nuvem: " + err.message);
-                state.lastSave = null; // Reverte se falhou
+                alert("Erro: " + err.message);
+                state.lastSave = null; 
                 saveData();
             } finally {
                 btn.disabled = false;
@@ -621,17 +690,15 @@
             const id = input.value.trim();
             if (!id) return alert("Digite um ID válido.");
 
-            // Simplesmente salva e tenta baixar para testar
             localStorage.setItem(CLOUD_ID_KEY, id);
             
-            // Tenta baixar para verificar se existe
             baixarDaNuvem(true).then(success => {
                 if (success) {
                     showToast("Conectado com sucesso!");
                     abrirModalNuvem();
                 } else {
                     localStorage.removeItem(CLOUD_ID_KEY);
-                    alert("ID inválido ou erro de acesso. Verifique o ID.");
+                    alert("ID inválido ou erro de acesso. Verifique ID e Chaves.");
                 }
             });
         }
@@ -643,21 +710,25 @@
             const statusArea = document.getElementById('cloud-status-area');
             statusArea.innerText = "Enviando dados...";
             
-            // Atualiza timestamp antes de enviar
             state.lastSave = new Date().toISOString();
-            saveData(); // Salva localmente também
+            saveData(); 
 
             try {
-                const response = await fetch(`${CLOUD.URL_BASE}/${binId}`, {
+                const headers = {
+                    'Content-Type': 'application/json',
+                    'X-Master-Key': CLOUD_KEYS.MASTER_KEY
+                };
+                // JSONBin V3 put requests usually need only Master Key if bin is private, 
+                // or Access Key depending on permissions. Sending both if available.
+                if(CLOUD_KEYS.ACCESS_KEY) headers['X-Access-Key'] = CLOUD_KEYS.ACCESS_KEY;
+
+                const response = await fetch(`${URL_BASE}/${binId}`, {
                     method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Master-Key': CLOUD.MASTER_KEY
-                    },
+                    headers: headers,
                     body: JSON.stringify(state)
                 });
 
-                if (!response.ok) throw new Error('Erro no envio');
+                if (!response.ok) throw new Error('Erro no envio. Verifique permissões.');
 
                 showToast("Dados salvos na nuvem com sucesso!");
                 statusArea.innerText = "Sincronização concluída!";
@@ -679,24 +750,25 @@
             }
 
             try {
-                const response = await fetch(`${CLOUD.URL_BASE}/${binId}/latest`, {
+                const headers = {
+                    'X-Master-Key': CLOUD_KEYS.MASTER_KEY
+                };
+                if(CLOUD_KEYS.ACCESS_KEY) headers['X-Access-Key'] = CLOUD_KEYS.ACCESS_KEY;
+
+                const response = await fetch(`${URL_BASE}/${binId}/latest`, {
                     method: 'GET',
-                    headers: {
-                        'X-Master-Key': CLOUD.MASTER_KEY
-                    }
+                    headers: headers
                 });
 
                 if (!response.ok) throw new Error('Erro ao baixar');
 
                 const data = await response.json();
-                
-                // JSONBin v3 retorna o objeto dentro de record
                 state = data.record || data; 
-                saveData(); // Salva localmente
+                saveData(); 
                 
                 if (!isTest) {
                     showToast("Dados restaurados da nuvem!");
-                    location.reload(); // Recarrega para aplicar
+                    location.reload(); 
                 }
                 return true;
             } catch (err) {
@@ -715,7 +787,7 @@
         function resetData() {
             if(confirm("ATENÇÃO: Isso apagará TODOS os dados LOCAIS. A nuvem não será afetada a menos que você sincronize depois. Continuar?")) {
                 localStorage.removeItem(DB_KEY);
-                localStorage.removeItem(CLOUD_ID_KEY); // Remove conexão também
+                localStorage.removeItem(CLOUD_ID_KEY); 
                 location.reload();
             }
         }
